@@ -2050,14 +2050,17 @@ impl WaylandConnection {
                 move |_, queue, _| {
                     let dispatched = queue.dispatch_pending(&mut client);
                     client.send_pending_mouse_move();
-                    client.draw_due_frames();
                     if matches!(dispatched, Ok(0)) {
                         // Libwayland before 1.23 gives up the connection when a request doesn't fit
                         // into the full socket. It calls that `WouldBlock`, on which
                         // `WaylandSource` only tries again, forever. This call returns that error
                         // for no other reason.
                         // https://github.com/zed-industries/gpui/issues/130
-                        return Ok(backend.dispatch_inner_queue()?);
+                        let dispatched = backend.dispatch_inner_queue()?;
+                        if dispatched == 0 {
+                            client.draw_due_frames();
+                        }
+                        return Ok(dispatched);
                     }
                     dispatched
                 }

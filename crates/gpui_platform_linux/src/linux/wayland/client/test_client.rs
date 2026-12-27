@@ -7,11 +7,11 @@ use std::{
     time::Duration,
 };
 
-use calloop::EventLoop;
+use calloop::{EventLoop, LoopHandle};
 use gpui::{Bounds, GraphicalEnvironment, WindowKind, point, popup::PopupOptions, px, size};
 use wayland_client::{
     Connection, Dispatch, Proxy, WEnum,
-    protocol::{wl_keyboard, wl_seat},
+    protocol::{wl_callback, wl_keyboard, wl_seat},
 };
 
 use super::{
@@ -193,6 +193,10 @@ impl TestClient {
         self.state().globals.clone()
     }
 
+    pub(in crate::linux::wayland) fn loop_handle(&self) -> LoopHandle<'static, ()> {
+        self.event_loop.handle()
+    }
+
     pub(super) fn state(&self) -> Ref<'_, WaylandClientState> {
         self.wayland.0.borrow()
     }
@@ -268,6 +272,22 @@ impl TestClient {
             .flat_map(|argument| argument.to_ne_bytes())
             .collect::<Vec<_>>();
         send_event(&mut self.compositor, object, opcode.into(), &arguments).expect("event");
+    }
+
+    pub(in crate::linux::wayland) fn answer_while_drawing(
+        &self,
+    ) -> impl FnMut(&wl_callback::WlCallback) + use<> {
+        let connection = self.connection();
+        let mut compositor = self
+            .compositor
+            .try_clone()
+            .expect("the compositor's socket");
+        move |callback| {
+            let callback = callback.id().protocol_id();
+            let done = wl_callback::EVT_DONE_OPCODE.into();
+            send_event(&mut compositor, callback, done, &[0; 4]).expect("event");
+            connection.roundtrip().expect("round trip");
+        }
     }
 
     /// The arguments of every such request that the compositor received, in order.

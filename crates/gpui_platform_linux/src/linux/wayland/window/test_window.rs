@@ -1,3 +1,4 @@
+use calloop::timer::{TimeoutAction, Timer};
 use gpui::{Empty, InputHandler, UTF16Selection, WindowHandle, WindowId};
 use gpui_renderer_wgpu::{GpuContext, WgpuContext, WgpuRenderer};
 
@@ -801,6 +802,63 @@ fn the_compositor_paces_frames_that_draw_nothing() {
         client.emit(requested[frame - 1][0], wl_callback::EVT_DONE_OPCODE, &[0]);
     }
     assert_eq!(frames.get(), 4);
+}
+
+#[test]
+fn timers_and_tasks_run_while_two_windows_draw() {
+    const FRAMES: usize = 100;
+    let mut client = TestClient::connect_with_foreground_executor(&[]);
+    let windows = Rc::new([client.open_window(), client.open_window()]);
+    let frames = Rc::new(Cell::new(0));
+    let ran_after = Rc::new(RefCell::new(Vec::new()));
+    let start_timer_and_task = {
+        let (frames, ran_after) = (frames.clone(), ran_after.clone());
+        let note = move || ran_after.borrow_mut().push(frames.get());
+        let (timers, executor) = (client.loop_handle(), client.globals().executor);
+        move || {
+            let in_timer = note.clone();
+            let fire = move |_, _: &mut (), _: &mut ()| {
+                in_timer();
+                TimeoutAction::Drop
+            };
+            timers.insert_source(Timer::immediate(), fire).unwrap();
+            let in_task = note.clone();
+            executor.spawn(async move { in_task() }).detach();
+        }
+    };
+    for (window, other) in [(0, 1), (1, 0)] {
+        windows[window].on_request_frame(Box::new({
+            let windows = Rc::downgrade(&windows);
+            let frames = frames.clone();
+            let start_timer_and_task = start_timer_and_task.clone();
+            let mut answer = client.answer_while_drawing();
+            move |_| {
+                frames.set(frames.get() + 1);
+                if frames.get() == 1 {
+                    start_timer_and_task();
+                }
+                if frames.get() < FRAMES {
+                    let windows = windows.upgrade().expect("windows are alive");
+                    windows[window].schedule_frame();
+                    let callback = windows[other].borrow().pending_frame_callback.clone();
+                    answer(&callback.expect("the other window waits for its frame"));
+                }
+            }
+        }));
+        let mut state = windows[window].borrow_mut();
+        state.presentation = PresentationState::Presented;
+        state.request_frame_callback();
+        windows[window]
+            .0
+            .frame_loop
+            .set(FrameLoop::AwaitingCallback);
+    }
+
+    let surface = windows[0].0.surface().id().protocol_id();
+    let callback = client.requests(surface, wl_surface::REQ_FRAME_OPCODE)[0][0];
+    client.emit(callback, wl_callback::EVT_DONE_OPCODE, &[0]);
+    client.dispatch();
+    assert_eq!(*ran_after.borrow(), [1, 1]);
 }
 
 // Such a frame isn't committed, so the compositor doesn't answer its request for a callback.
