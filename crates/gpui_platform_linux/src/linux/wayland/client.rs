@@ -85,6 +85,7 @@ use xkbcommon::xkb::{self, KEYMAP_COMPILE_NO_FLAGS, Keycode};
 
 use super::{
     display::{WaylandDisplay, refresh_interval_from_millihertz},
+    portal_transfer::FileTransfers,
     window::WaylandWindowStatePtr,
 };
 
@@ -578,6 +579,7 @@ pub(crate) struct WaylandClientState {
     clipboard: Clipboard,
     data_offers: Vec<DataOffer<WlDataOffer>>,
     primary_data_offer: Option<DataOffer<ZwpPrimarySelectionOfferV1>>,
+    file_transfers: FileTransfers,
     cursor: Cursor,
     startup_activation_token: Option<String>,
     /// The environment this connection was made in, without its activation token.
@@ -1265,7 +1267,10 @@ impl WaylandClientStatePtr {
 
         let (Some(data_device_manager), Some(data_device)) = (
             state.globals.data_device_manager.as_ref(),
-            state.data_device.as_ref(),
+            state
+                .data_device
+                .as_ref()
+                .map(|device| state.file_transfers.drag_device(device, payload)),
         ) else {
             return false;
         };
@@ -1922,6 +1927,7 @@ impl WaylandConnection {
             clipboard: Clipboard::new(conn.clone(), handle.clone()),
             data_offers: Vec::new(),
             primary_data_offer: None,
+            file_transfers: FileTransfers::new(background_executor.clone()),
             cursor,
             startup_activation_token: activation_token,
             graphical_environment: GraphicalEnvironment {
@@ -4839,6 +4845,9 @@ impl Dispatch<wl_data_source::WlDataSource, DataSourceKind> for WaylandClientSta
     ) {
         let client = this.get_client();
         let mut state = client.borrow_mut();
+        let Some(event) = state.file_transfers.handle(data_source, event) else {
+            return;
+        };
 
         match (kind, event) {
             (DataSourceKind::Clipboard, wl_data_source::Event::Send { mime_type, fd }) => {

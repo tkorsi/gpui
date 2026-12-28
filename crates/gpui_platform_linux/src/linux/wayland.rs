@@ -4,6 +4,7 @@ mod cpu_surface;
 mod cursor;
 mod display;
 mod popup;
+mod portal_transfer;
 mod serial;
 mod window;
 

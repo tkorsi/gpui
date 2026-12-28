@@ -29,6 +29,7 @@ wayland = [
     "gpui_renderer_wgpu",
     "text-system",
     "ashpd/wayland",
+    "ashpd/documents",
 
     "calloop-wayland-source",
     "wayland-backend",
